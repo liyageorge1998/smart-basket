@@ -31,6 +31,11 @@ Endpoint: `POST /api/prompt-to-products/`
 
 This endpoint extracts grocery items (with `quantity` + `unit`) and then tries to map them to `Product` entries in the database.
 
+Authentication:
+
+- This endpoint requires a logged-in user.
+- It does not add anything to cart directly. It returns a `suggestion_id` and `requires_confirmation: true`.
+
 Request body:
 
 ```json
@@ -77,6 +82,52 @@ Response shape (example):
         {"id": 1, "name": "Banana", "price": "10.00", "score": 0.98}
       ]
     }
+  ],
+  "matched_products": [
+    {
+      "product": {"id": 1, "name": "Banana", "price": "10.00", "score": 0.98},
+      "quantity": 5.0,
+      "unit": "kg",
+      "requested_name": "banana"
+    }
+  ],
+  "requires_confirmation": true,
+  "suggestion_id": "<uuid>"
+}
+```
+
+### 3) Confirm and add to cart
+
+Endpoint: `POST /api/cart/confirm-add/`
+
+Use the `suggestion_id` from `/api/prompt-to-products/` and send the final selections that the user confirmed.
+
+Request body:
+
+```json
+{
+  "suggestion_id": "<uuid>",
+  "selections": [
+    {"product_id": 1, "quantity": 5, "unit": "kg"}
+  ]
+}
+```
+
+Example:
+
+```bash
+curl -X POST http://localhost:8000/api/cart/confirm-add/ \
+  -H 'Content-Type: application/json' \
+  -d '{"suggestion_id":"<uuid>","selections":[{"product_id":1,"quantity":5,"unit":"kg"}]}'
+```
+
+Response shape (example):
+
+```json
+{
+  "cart_id": 1,
+  "added": [
+    {"product_id": 1, "name": "Banana", "quantity": "5.00", "unit": "kg"}
   ]
 }
 ```
