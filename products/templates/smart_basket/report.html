@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Smart Basket Reports</title>
+  <style>
+    body { font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif; margin: 0; background: #0b1220; color: #e6eefc; }
+    *, *::before, *::after { box-sizing: border-box; }
+    .nav { display: flex; gap: 16px; padding: 16px 24px; background: #0f1a30; border-bottom: 1px solid rgba(255,255,255,0.08); flex-wrap: wrap; align-items: center; }
+    .nav a { color: #e6eefc; text-decoration: none; opacity: 0.9; }
+    .nav a:hover { opacity: 1; }
+    .nav a.right { margin-left: auto; }
+    .wrap { padding: 24px; max-width: 1000px; margin: 0 auto; }
+    .card { background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.08); border-radius: 12px; padding: 16px; margin-top: 16px; }
+    .filters { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin: 16px 0; }
+    label { font-size: 12px; opacity: 0.8; display: block; margin-bottom: 6px; }
+    input, select { width: 100%; display: block; margin: 0; height: 40px; padding: 0 10px; line-height: 1.2; border-radius: 10px; border: 1px solid rgba(255,255,255,0.14); background: rgba(0,0,0,0.2); color: #e6eefc; font: inherit; }
+    input[type="date"] { padding-right: 36px; }
+    button { display: inline-flex; align-items: center; justify-content: center; margin: 0; height: 40px; padding: 0 14px; line-height: 1.2; border-radius: 10px; border: 1px solid rgba(255,255,255,0.14); background: #2563eb; color: white; cursor: pointer; font: inherit; }
+    .row { display:flex; gap: 12px; flex-wrap: wrap; }
+    a.dl { display: inline-block; padding: 10px 14px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.14); background: rgba(255,255,255,0.06); color: #e6eefc; text-decoration: none; }
+
+    @media (max-width: 980px) {
+      .filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+
+    @media (max-width: 560px) {
+      .wrap { padding: 16px; }
+      .nav { padding: 14px 16px; }
+      .nav a.right { margin-left: 0; }
+      .filters { grid-template-columns: 1fr; }
+      a.dl { width: 100%; }
+    }
+  </style>
+</head>
+<body>
+  <div class="nav">
+    <a href="/smart-basket/dashboard/">Dashboard</a>
+    <a href="/smart-basket/report/">Reports</a>
+    <a class="right" href="/smart-basket/logout/">Logout</a>
+  </div>
+
+  <div class="wrap">
+    <h2 style="margin:0 0 8px;">Reports</h2>
+    <div style="opacity:0.8; font-size:13px;">Download CSV reports by date range, location, and event type.</div>
+
+    <div class="card">
+      <div class="filters">
+        <div>
+          <label>Start date</label>
+          <input id="start" type="date" />
+        </div>
+        <div>
+          <label>End date</label>
+          <input id="end" type="date" />
+        </div>
+        <div>
+          <label>Location</label>
+          <input id="location" type="text" placeholder="e.g. Bangalore" />
+        </div>
+        <div>
+          <label>Event type</label>
+          <input id="event_type" type="text" placeholder="general / movie_night" />
+        </div>
+      </div>
+
+      <div class="row">
+        <a class="dl" id="dl_prompts" href="#">Download: Top prompts</a>
+        <a class="dl" id="dl_items_product" href="#">Download: Top items (matched products)</a>
+        <a class="dl" id="dl_items_item" href="#">Download: Top items (extracted items)</a>
+      </div>
+
+      <div style="margin-top:12px; opacity:0.75; font-size:12px;">
+        Note: You must be logged in. Staff users can download reports across all users. Non-staff users only get their own data.
+      </div>
+    </div>
+  </div>
+
+<script>
+  function buildQS() {
+    const p = new URLSearchParams();
+    const start = document.getElementById('start').value;
+    const end = document.getElementById('end').value;
+    const location = document.getElementById('location').value;
+    const eventType = document.getElementById('event_type').value;
+
+    if (start) p.set('start', start);
+    if (end) p.set('end', end);
+    if (location) p.set('location', location);
+    if (eventType) p.set('event_type', eventType);
+    return p;
+  }
+
+  function setLinks() {
+    const qs = buildQS().toString();
+    document.getElementById('dl_prompts').href = '/smart-basket/report/download/top-prompts/?' + qs;
+    document.getElementById('dl_items_product').href = '/smart-basket/report/download/top-items/?by=product&' + qs;
+    document.getElementById('dl_items_item').href = '/smart-basket/report/download/top-items/?by=item&' + qs;
+  }
+
+  ['start','end','location','event_type'].forEach(id => {
+    document.getElementById(id).addEventListener('change', setLinks);
+    document.getElementById(id).addEventListener('keyup', setLinks);
+  });
+
+  setLinks();
+</script>
+</body>
+</html>

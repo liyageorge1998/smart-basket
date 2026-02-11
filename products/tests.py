@@ -26,13 +26,21 @@ class PromptToProductsTests(TestCase):
         Product.objects.create(name="Popcorn", description="", price="25.00")
         Product.objects.create(name="Milk", description="", price="30.00")
 
-    def test_prompt_to_products_requires_auth(self):
+    @patch("products.views.extract_items_with_quantities")
+    def test_prompt_to_products_allows_anonymous_and_returns_token(self, mock_extract):
+        mock_extract.return_value = [
+            {"name": "banana", "quantity": 5, "unit": "kg"},
+        ]
+
         resp = self.client.post(
             "/api/prompt-to-products/",
             {"prompt": "Add 5 kilo banana"},
             format="json",
         )
-        self.assertEqual(resp.status_code, 401)
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()
+        self.assertIn("suggestion_token", data)
+        self.assertTrue(data["suggestion_token"])
 
     @patch("products.views.extract_items_with_quantities")
     def test_prompt_to_products_returns_matches_with_quantities(self, mock_extract):
@@ -72,6 +80,38 @@ class PromptToProductsTests(TestCase):
         self.assertTrue(data["suggestion_id"])
 
     @patch("products.views.extract_items_with_quantities")
+    def test_confirm_add_to_cart_anonymous_uses_session_cart(self, mock_extract):
+        mock_extract.return_value = [
+            {"name": "banana", "quantity": 5, "unit": "kg"},
+        ]
+
+        resp1 = self.client.post(
+            "/api/prompt-to-products/",
+            {"prompt": "Add 5 kilo banana"},
+            format="json",
+        )
+        self.assertEqual(resp1.status_code, 200)
+        suggestion_token = resp1.json()["suggestion_token"]
+        banana = Product.objects.get(name="Banana")
+
+        resp2 = self.client.post(
+            "/api/cart/confirm-add/",
+            {
+                "suggestion_token": suggestion_token,
+                "selections": [
+                    {"product_id": banana.id, "quantity": 5, "unit": "kg"},
+                ],
+            },
+            format="json",
+        )
+
+        self.assertEqual(resp2.status_code, 200)
+        data2 = resp2.json()
+        self.assertEqual(data2.get("mode"), "session")
+        self.assertEqual(CartItem.objects.count(), 0)
+        self.assertTrue(isinstance(data2.get("cart"), list))
+
+    @patch("products.views.extract_items_with_quantities")
     def test_confirm_add_to_cart_adds_items(self, mock_extract):
         self.client.force_authenticate(user=self.user)
         mock_extract.return_value = [
@@ -105,6 +145,5 @@ class PromptToProductsTests(TestCase):
         self.assertEqual(str(item.quantity), "5.00")
 
     def test_prompt_to_products_requires_prompt(self):
-        self.client.force_authenticate(user=self.user)
         resp = self.client.post("/api/prompt-to-products/", {}, format="json")
         self.assertEqual(resp.status_code, 400)

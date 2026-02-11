@@ -1,0 +1,289 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Smart Basket Dashboard</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <style>
+    body { font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif; margin: 0; background: #0b1220; color: #e6eefc; }
+    *, *::before, *::after { box-sizing: border-box; }
+    .nav { display: flex; gap: 16px; padding: 16px 24px; background: #0f1a30; border-bottom: 1px solid rgba(255,255,255,0.08); flex-wrap: wrap; align-items: center; }
+    .nav a { color: #e6eefc; text-decoration: none; opacity: 0.9; }
+    .nav a:hover { opacity: 1; }
+    .nav a.right { margin-left: auto; }
+    .wrap { padding: 24px; max-width: 1200px; margin: 0 auto; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    .card { background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.08); border-radius: 12px; padding: 16px; }
+    .card h3 { margin: 0 0 12px; font-size: 14px; opacity: 0.9; }
+    .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 16px; }
+    .stat { background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.06); border-radius: 12px; padding: 12px; }
+    .stat .label { font-size: 12px; opacity: 0.75; }
+    .stat .value { font-size: 22px; font-weight: 700; margin-top: 4px; }
+    .filters { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; margin: 16px 0; }
+    label { font-size: 12px; opacity: 0.8; display: block; margin-bottom: 6px; }
+    input, select { width: 100%; display: block; margin: 0; height: 40px; padding: 0 10px; line-height: 1.2; border-radius: 10px; border: 1px solid rgba(255,255,255,0.14); background: rgba(0,0,0,0.2); color: #e6eefc; font: inherit; }
+    input[type="date"] { padding-right: 36px; }
+    button { display: inline-flex; align-items: center; justify-content: center; margin: 0; height: 40px; padding: 0 14px; line-height: 1.2; border-radius: 10px; border: 1px solid rgba(255,255,255,0.14); background: #2563eb; color: white; cursor: pointer; font: inherit; }
+    button.secondary { background: rgba(255,255,255,0.06); }
+    .actions { display: flex; gap: 10px; align-items: end; }
+    canvas { width: 100% !important; height: 320px !important; }
+    .full { grid-column: 1 / -1; }
+
+    @media (max-width: 980px) {
+      .filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .actions { grid-column: 1 / -1; align-items: stretch; }
+      .actions button { flex: 1; }
+      .grid { grid-template-columns: 1fr; }
+    }
+
+    @media (max-width: 560px) {
+      .wrap { padding: 16px; }
+      .nav { padding: 14px 16px; }
+      .nav a.right { margin-left: 0; }
+      .filters { grid-template-columns: 1fr; }
+      .stats { grid-template-columns: 1fr; }
+      canvas { height: 240px !important; }
+    }
+  </style>
+</head>
+<body>
+  <div class="nav">
+    <a href="/smart-basket/dashboard/">Dashboard</a>
+    <a href="/smart-basket/report/">Reports</a>
+    <a class="right" href="/smart-basket/logout/">Logout</a>
+  </div>
+
+  <div class="wrap">
+    <h2 style="margin:0 0 8px;">Smart Basket Analytics</h2>
+    <div style="opacity:0.8; font-size:13px;">Prompt-based shopping usage analytics (filterable by date, location, event)</div>
+
+    <div class="filters">
+      <div>
+        <label>Start date</label>
+        <input id="start" type="date" />
+      </div>
+      <div>
+        <label>End date</label>
+        <input id="end" type="date" />
+      </div>
+      <div>
+        <label>Location</label>
+        <input id="location" type="text" placeholder="e.g. Bangalore" />
+      </div>
+      <div>
+        <label>Event type</label>
+        <select id="event_type">
+          <option value="">All</option>
+          <option value="general">general</option>
+          <option value="movie_night">movie_night</option>
+          <option value="monthly_groceries">monthly_groceries</option>
+        </select>
+      </div>
+      <div class="actions">
+        <button id="apply">Apply</button>
+        <button id="reset" class="secondary">Reset</button>
+      </div>
+    </div>
+
+    <div class="stats">
+      <div class="stat">
+        <div class="label">Total prompts</div>
+        <div class="value" id="total_prompts">-</div>
+      </div>
+      <div class="stat">
+        <div class="label">Confirmed prompts</div>
+        <div class="value" id="confirmed_prompts">-</div>
+      </div>
+      <div class="stat">
+        <div class="label">Conversion rate</div>
+        <div class="value" id="conversion_rate">-</div>
+      </div>
+    </div>
+
+    <div class="grid">
+      <div class="card full">
+        <h3>Prompt volume over time</h3>
+        <div style="display:flex; gap:10px; align-items:center; margin-bottom:10px;">
+          <div style="font-size:12px; opacity:0.8;">Group by</div>
+          <select id="group_by" style="max-width:220px;">
+            <option value="day">Day</option>
+            <option value="week">Week</option>
+            <option value="month">Month</option>
+            <option value="year">Year</option>
+          </select>
+        </div>
+        <canvas id="ts"></canvas>
+      </div>
+
+      <div class="card">
+        <h3>Top prompts</h3>
+        <canvas id="top_prompts"></canvas>
+      </div>
+
+      <div class="card">
+        <h3>Top searched items</h3>
+        <div style="display:flex; gap:10px; align-items:center; margin-bottom:10px;">
+          <div style="font-size:12px; opacity:0.8;">By</div>
+          <select id="items_by" style="max-width:220px;">
+            <option value="product">Matched product</option>
+            <option value="item">Extracted item</option>
+          </select>
+        </div>
+        <canvas id="top_items"></canvas>
+      </div>
+
+      <div class="card">
+        <h3>Top locations</h3>
+        <canvas id="top_locations"></canvas>
+      </div>
+
+      <div class="card">
+        <h3>Top event types</h3>
+        <canvas id="top_events"></canvas>
+      </div>
+    </div>
+  </div>
+
+<script>
+  let charts = {};
+
+  function qs() {
+    const p = new URLSearchParams();
+    const start = document.getElementById('start').value;
+    const end = document.getElementById('end').value;
+    const location = document.getElementById('location').value;
+    const eventType = document.getElementById('event_type').value;
+
+    if (start) p.set('start', start);
+    if (end) p.set('end', end);
+    if (location) p.set('location', location);
+    if (eventType) p.set('event_type', eventType);
+    return p;
+  }
+
+  async function getJSON(path, params) {
+    const url = new URL(path, window.location.origin);
+    if (params) {
+      params.forEach((v, k) => url.searchParams.set(k, v));
+    }
+    const res = await fetch(url.toString(), { credentials: 'include' });
+    return await res.json();
+  }
+
+  function mkBar(ctx, labels, values) {
+    return new Chart(ctx, {
+      type: 'bar',
+      data: {
+        labels,
+        datasets: [{
+          label: 'Count',
+          data: values,
+          borderWidth: 1,
+          backgroundColor: 'rgba(37, 99, 235, 0.6)',
+          borderColor: 'rgba(37, 99, 235, 1)',
+        }]
+      },
+      options: {
+        responsive: true,
+        plugins: { legend: { display: false } },
+        scales: {
+          x: { ticks: { color: 'rgba(230, 238, 252, 0.85)' } },
+          y: { ticks: { color: 'rgba(230, 238, 252, 0.85)' } },
+        }
+      }
+    });
+  }
+
+  function mkLine(ctx, labels, values) {
+    return new Chart(ctx, {
+      type: 'line',
+      data: {
+        labels,
+        datasets: [{
+          label: 'Prompts',
+          data: values,
+          tension: 0.25,
+          fill: true,
+          backgroundColor: 'rgba(37, 99, 235, 0.18)',
+          borderColor: 'rgba(37, 99, 235, 1)',
+          pointRadius: 2,
+        }]
+      },
+      options: {
+        responsive: true,
+        plugins: { legend: { display: false } },
+        scales: {
+          x: { ticks: { color: 'rgba(230, 238, 252, 0.85)' } },
+          y: { ticks: { color: 'rgba(230, 238, 252, 0.85)' } },
+        }
+      }
+    });
+  }
+
+  function resetCharts() {
+    Object.values(charts).forEach(c => c.destroy());
+    charts = {};
+  }
+
+  async function loadAll() {
+    resetCharts();
+
+    const base = qs();
+
+    const overview = await getJSON('/smart-basket/api/overview/', base);
+    document.getElementById('total_prompts').textContent = overview.total_prompts ?? '-';
+    document.getElementById('confirmed_prompts').textContent = overview.confirmed_prompts ?? '-';
+    document.getElementById('conversion_rate').textContent = (overview.conversion_rate ?? '-') + '%';
+
+    const groupBy = document.getElementById('group_by').value;
+    const tsParams = new URLSearchParams(base);
+    tsParams.set('group_by', groupBy);
+    const ts = await getJSON('/smart-basket/api/timeseries/', tsParams);
+    charts.ts = mkLine(document.getElementById('ts'), ts.labels || [], ts.values || []);
+
+    const topPrompts = await getJSON('/smart-basket/api/top-prompts/', base);
+    charts.topPrompts = mkBar(
+      document.getElementById('top_prompts'),
+      (topPrompts.rows || []).map(r => r.prompt),
+      (topPrompts.rows || []).map(r => r.count)
+    );
+
+    const by = document.getElementById('items_by').value;
+    const itemParams = new URLSearchParams(base);
+    itemParams.set('by', by);
+    const topItems = await getJSON('/smart-basket/api/top-items/', itemParams);
+    charts.topItems = mkBar(
+      document.getElementById('top_items'),
+      (topItems.rows || []).map(r => r.name),
+      (topItems.rows || []).map(r => r.count)
+    );
+
+    charts.topLocations = mkBar(
+      document.getElementById('top_locations'),
+      (overview.top_locations || []).map(r => r.location),
+      (overview.top_locations || []).map(r => r.count)
+    );
+
+    charts.topEvents = mkBar(
+      document.getElementById('top_events'),
+      (overview.top_events || []).map(r => r.event_type),
+      (overview.top_events || []).map(r => r.count)
+    );
+  }
+
+  document.getElementById('apply').addEventListener('click', loadAll);
+  document.getElementById('reset').addEventListener('click', () => {
+    document.getElementById('start').value = '';
+    document.getElementById('end').value = '';
+    document.getElementById('location').value = '';
+    document.getElementById('event_type').value = '';
+    loadAll();
+  });
+  document.getElementById('group_by').addEventListener('change', loadAll);
+  document.getElementById('items_by').addEventListener('change', loadAll);
+
+  loadAll();
+</script>
+</body>
+</html>

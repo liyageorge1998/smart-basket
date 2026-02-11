@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Smart Basket Registration</title>
+  <style>
+    body { font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif; margin: 0; background: #0b1220; color: #e6eefc; display:flex; min-height:100vh; }
+    *, *::before, *::after { box-sizing: border-box; }
+    .wrap { margin: auto; width: 420px; max-width: 100%; padding: 24px; }
+    .card { background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.08); border-radius: 14px; padding: 18px; }
+    h2 { margin: 0 0 6px; }
+    .sub { opacity: 0.8; font-size: 13px; margin-bottom: 14px; }
+    label { font-size: 12px; opacity: 0.85; display:block; margin-bottom:6px; }
+    input { width: 100%; display: block; margin: 0; height: 40px; padding: 0 10px; line-height: 1.2; border-radius: 10px; border: 1px solid rgba(255,255,255,0.14); background: rgba(0,0,0,0.2); color: #e6eefc; font: inherit; }
+    input:-webkit-autofill,
+    input:-webkit-autofill:hover,
+    input:-webkit-autofill:focus,
+    input:-webkit-autofill:active {
+      -webkit-text-fill-color: #e6eefc;
+      transition: background-color 9999s ease-out 0s;
+      box-shadow: 0 0 0 1000px rgba(0,0,0,0.2) inset;
+      caret-color: #e6eefc;
+    }
+    .row { margin-bottom: 12px; }
+    button { width: 100%; display: inline-flex; align-items: center; justify-content: center; margin: 0; height: 40px; padding: 0 14px; line-height: 1.2; border-radius: 10px; border: 1px solid rgba(255,255,255,0.14); background: #2563eb; color: white; cursor: pointer; font: inherit; }
+    a { color: #93c5fd; text-decoration: none; }
+    .err { background: rgba(239,68,68,0.15); border: 1px solid rgba(239,68,68,0.35); padding: 10px; border-radius: 10px; margin-bottom: 12px; font-size: 13px; }
+
+    @media (max-width: 560px) {
+      .wrap { padding: 16px; }
+      .card { padding: 16px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <h2>Register</h2>
+      <div class="sub">Create an account to access the Smart Basket dashboard.</div>
+
+      {% if error %}
+        <div class="err">{{ error }}</div>
+      {% endif %}
+
+      <form method="post">
+        {% csrf_token %}
+        <div class="row">
+          <label>Username</label>
+          <input name="username" autocomplete="username" />
+        </div>
+        <div class="row">
+          <label>Password</label>
+          <input name="password1" type="password" autocomplete="new-password" />
+        </div>
+        <div class="row">
+          <label>Confirm password</label>
+          <input name="password2" type="password" autocomplete="new-password" />
+        </div>
+        <button type="submit">Create account</button>
+      </form>
+
+      <div style="margin-top:12px; font-size:13px; opacity:0.85;">
+        Already have an account?
+        <a href="/smart-basket/login/">Login</a>
+      </div>
+    </div>
+  </div>
+</body>
+</html>
