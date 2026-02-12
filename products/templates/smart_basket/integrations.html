@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Integrations</title>
+  <style>
+    body { font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif; margin: 0; background: #0b1220; color: #e6eefc; }
+    *, *::before, *::after { box-sizing: border-box; }
+    .nav { display: flex; gap: 16px; padding: 16px 24px; background: #0f1a30; border-bottom: 1px solid rgba(255,255,255,0.08); flex-wrap: wrap; align-items: center; }
+    .nav a { color: #e6eefc; text-decoration: none; opacity: 0.9; }
+    .nav a:hover { opacity: 1; }
+    .nav a.right { margin-left: auto; }
+    .wrap { padding: 24px; max-width: 1000px; margin: 0 auto; }
+    .card { background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.08); border-radius: 12px; padding: 16px; margin-top: 16px; }
+    h2 { margin: 0 0 6px; }
+    .sub { opacity: 0.8; font-size: 13px; margin: 0 0 12px; }
+    label { font-size: 12px; opacity: 0.8; display: block; margin-bottom: 6px; }
+    input, select { width: 100%; display: block; margin: 0; height: 40px; padding: 0 10px; line-height: 1.2; border-radius: 10px; border: 1px solid rgba(255,255,255,0.14); background: rgba(0,0,0,0.2); color: #e6eefc; font: inherit; }
+    input[type="password"] { letter-spacing: 0.3px; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .row { margin-bottom: 12px; }
+    .actions { display:flex; gap: 10px; flex-wrap: wrap; }
+    button { display: inline-flex; align-items: center; justify-content: center; margin: 0; height: 40px; padding: 0 14px; line-height: 1.2; border-radius: 10px; border: 1px solid rgba(255,255,255,0.14); background: #2563eb; color: white; cursor: pointer; font: inherit; }
+    button.secondary { background: rgba(255,255,255,0.06); }
+    .msg { background: rgba(34,197,94,0.12); border: 1px solid rgba(34,197,94,0.35); padding: 10px; border-radius: 10px; margin-bottom: 12px; font-size: 13px; }
+    .err { background: rgba(239,68,68,0.15); border: 1px solid rgba(239,68,68,0.35); padding: 10px; border-radius: 10px; margin-bottom: 12px; font-size: 13px; }
+
+    .tabs { display: flex; gap: 10px; flex-wrap: wrap; margin: 12px 0 0; }
+    .tab { display: inline-flex; align-items: center; gap: 8px; height: 36px; padding: 0 12px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.14); background: rgba(255,255,255,0.06); color: #e6eefc; text-decoration: none; font-size: 13px; opacity: 0.9; }
+    .tab.active { background: rgba(37,99,235,0.18); border-color: rgba(37,99,235,0.6); opacity: 1; }
+
+    @media (max-width: 780px) {
+      .grid { grid-template-columns: 1fr; }
+    }
+
+    @media (max-width: 560px) {
+      .wrap { padding: 16px; }
+      .nav { padding: 14px 16px; }
+      .nav a.right { margin-left: 0; }
+      button { width: 100%; }
+    }
+  </style>
+</head>
+<body>
+  <div class="nav">
+    <a href="/smart-basket/dashboard/">Dashboard</a>
+    <a href="/smart-basket/report/">Reports</a>
+    <a href="/smart-basket/integrations/">Integrations</a>
+    <a class="right" href="/smart-basket/logout/">Logout</a>
+  </div>
+
+  <div class="wrap">
+    <h2 style="margin:0 0 8px;">Integrations</h2>
+    <div class="sub">Configure your platform credentials and import your catalog into Smart Basket.</div>
+
+    <div class="tabs">
+      <a class="tab {% if active_platform == 'akinon' %}active{% endif %}" href="/smart-basket/integrations/?platform=akinon">Akinon</a>
+      <a class="tab {% if active_platform == 'shopify' %}active{% endif %}" href="/smart-basket/integrations/?platform=shopify">Shopify</a>
+    </div>
+
+    {% if message %}
+      <div class="msg">{{ message }}</div>
+    {% endif %}
+    {% if error %}
+      <div class="err">{{ error }}</div>
+    {% endif %}
+
+    <div class="card">
+      {% if active_platform == 'shopify' %}
+        <h3 style="margin:0 0 10px; font-size:14px; opacity:0.9;">Shopify</h3>
+      {% else %}
+        <h3 style="margin:0 0 10px; font-size:14px; opacity:0.9;">Akinon Commerce Cloud</h3>
+      {% endif %}
+      <div style="opacity:0.8; font-size:13px; margin-bottom:12px;">Tenant: <b>{{ tenant.name }}</b></div>
+
+      <form method="post">
+        {% csrf_token %}
+        <input type="hidden" name="platform" value="{{ active_platform|default:'akinon' }}" />
+
+        <div class="row">
+          {% if active_platform == 'shopify' %}
+            <label>Shopify store base URL</label>
+            <input name="api_base_url" value="{{ integration.api_base_url }}" placeholder="https://your-store.myshopify.com/admin/api/2024-01" />
+          {% else %}
+            <label>Products API URL</label>
+            <input name="api_base_url" value="{{ integration.api_base_url }}" placeholder="https://.../api/i1/products/" />
+          {% endif %}
+        </div>
+
+        {% if active_platform != 'shopify' %}
+          <div class="grid">
+            <div class="row">
+              <label>Auth header name</label>
+              <input name="auth_header_name" value="{{ integration.auth_header_name }}" placeholder="Authorization" />
+            </div>
+            <div class="row">
+              <label>Auth scheme</label>
+              <input name="auth_scheme" value="{{ integration.auth_scheme }}" placeholder="Token / Bearer" />
+            </div>
+          </div>
+        {% endif %}
+
+        <div class="row">
+          {% if active_platform == 'shopify' %}
+            <label>Access token (leave blank to keep existing)</label>
+            <input name="token" type="password" placeholder="shpat_********" />
+          {% else %}
+            <label>Token (leave blank to keep existing)</label>
+            <input name="token" type="password" placeholder="********" />
+          {% endif %}
+        </div>
+
+        <div class="grid">
+          <div class="row">
+            <label>Limit (per page)</label>
+            <input name="limit" value="50" />
+          </div>
+          <div class="row">
+            <label>Max pages (safety cap)</label>
+            <input name="max_pages" value="5" />
+          </div>
+        </div>
+
+        <div style="opacity:0.8; font-size:13px; margin: 0 0 12px;">Last imported: {{ integration.last_imported_at|default:"-" }}</div>
+
+        <div class="actions">
+          <button type="submit" name="action" value="save" class="secondary">Save</button>
+          <button type="submit" name="action" value="import">Import products</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</body>
+</html>

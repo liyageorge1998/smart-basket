@@ -4,7 +4,16 @@ from django.test import TestCase, override_settings
 from django.contrib.auth import get_user_model
 from rest_framework.test import APIClient
 
-from .models import Product, CartItem
+from .models import (
+    CartItem,
+    ExternalProduct,
+    MerchantProfile,
+    Product,
+    PromptIntent,
+    Tenant,
+    TenantApiKey,
+    TenantIntegration,
+)
 
 
 @override_settings(
@@ -147,3 +156,166 @@ class PromptToProductsTests(TestCase):
     def test_prompt_to_products_requires_prompt(self):
         resp = self.client.post("/api/prompt-to-products/", {}, format="json")
         self.assertEqual(resp.status_code, 400)
+
+
+@override_settings(
+    DATABASES={
+        "default": {
+            "ENGINE": "django.db.backends.sqlite3",
+            "NAME": ":memory:",
+        }
+    }
+)
+class SaaSV1Tests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+        self.tenant = Tenant.objects.create(name="t1")
+        _, self.api_key = TenantApiKey.create_key(self.tenant, name="default")
+
+        Product.objects.create(name="Banana", description="", price="10.00")
+
+    def _auth(self):
+        return {"HTTP_AUTHORIZATION": f"Bearer {self.api_key}"}
+
+    def test_saas_requires_api_key(self):
+        resp = self.client.post("/v1/catalog/upsert/", {}, format="json")
+        self.assertEqual(resp.status_code, 401)
+
+    def test_catalog_upsert_and_prompt_to_intent(self):
+        resp1 = self.client.post(
+            "/v1/catalog/upsert/",
+            {
+                "platform": "shopify",
+                "items": [
+                    {
+                        "external_product_id": "p1",
+                        "external_variant_id": "v1",
+                        "name": "Banana",
+                        "sku": "SKU1",
+                        "price": "10.00",
+                        "currency": "INR",
+                        "payload": {"handle": "banana"},
+                    }
+                ],
+            },
+            format="json",
+            **self._auth(),
+        )
+        self.assertEqual(resp1.status_code, 200)
+        self.assertEqual(ExternalProduct.objects.count(), 1)
+
+        with patch("products.saas_views.extract_items_with_quantities") as mock_extract:
+            mock_extract.return_value = [{"name": "banana", "quantity": 2, "unit": "kg"}]
+
+            resp2 = self.client.post(
+                "/v1/prompt-to-intent/",
+                {"platform": "shopify", "prompt": "Add 2 kg banana"},
+                format="json",
+                **self._auth(),
+            )
+
+        self.assertEqual(resp2.status_code, 200)
+        data = resp2.json()
+        self.assertIn("intent_id", data)
+        self.assertIn("lines", data)
+        self.assertEqual(len(data["lines"]), 1)
+        self.assertEqual(data["lines"][0]["external_product_id"], "p1")
+        self.assertEqual(data["lines"][0]["external_variant_id"], "v1")
+        self.assertEqual(PromptIntent.objects.count(), 1)
+
+        intent_id = data["intent_id"]
+        resp3 = self.client.post(
+            "/v1/events/intent-confirmed/",
+            {"intent_id": intent_id},
+            format="json",
+            **self._auth(),
+        )
+        self.assertEqual(resp3.status_code, 200)
+        intent = PromptIntent.objects.get(id=intent_id)
+        self.assertIsNotNone(intent.confirmed_at)
+
+
+@override_settings(
+    DATABASES={
+        "default": {
+            "ENGINE": "django.db.backends.sqlite3",
+            "NAME": ":memory:",
+        }
+    }
+)
+class DashboardIntegrationsTests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+
+    def test_register_creates_tenant_and_merchant_profile(self):
+        resp = self.client.post(
+            "/smart-basket/register/",
+            {"username": "m1", "password1": "pass1234", "password2": "pass1234"},
+            follow=False,
+        )
+        self.assertEqual(resp.status_code, 302)
+
+        User = get_user_model()
+        user = User.objects.get(username="m1")
+        prof = MerchantProfile.objects.get(user=user)
+        self.assertIsNotNone(prof.tenant)
+
+    @patch("products.smart_basket_views.requests.get")
+    def test_akinon_import_upserts_external_products(self, mock_get):
+        User = get_user_model()
+        user = User.objects.create_user(username="m2", password="pass1234")
+        tenant = Tenant.objects.create(name="t-m2")
+        MerchantProfile.objects.create(user=user, tenant=tenant)
+
+        self.client.force_login(user)
+
+        # Save config
+        resp1 = self.client.post(
+            "/smart-basket/integrations/",
+            {
+                "action": "save",
+                "api_base_url": "https://stgbkf.lulumea.com/api/i1/products/",
+                "auth_header_name": "Authorization",
+                "auth_scheme": "Token",
+                "token": "t1",
+            },
+        )
+        self.assertEqual(resp1.status_code, 200)
+        self.assertTrue(TenantIntegration.objects.filter(tenant=tenant, platform="akinon").exists())
+
+        # Mock API pages
+        mock_get.side_effect = [
+            type(
+                "R",
+                (),
+                {
+                    "status_code": 200,
+                    "content": b"x",
+                    "json": lambda self: {
+                        "count": 2,
+                        "next": None,
+                        "previous": None,
+                        "results": [
+                            {"id": 1, "name": "P1", "sku": "S1", "is_active": True},
+                            {"id": 2, "name": "P2", "sku": "S2", "is_active": True},
+                        ],
+                    },
+                },
+            )(),
+            type(
+                "R",
+                (),
+                {
+                    "status_code": 200,
+                    "content": b"x",
+                    "json": lambda self: {"count": 2, "next": None, "previous": None, "results": []},
+                },
+            )(),
+        ]
+
+        resp2 = self.client.post(
+            "/smart-basket/integrations/",
+            {"action": "import", "limit": "2", "max_pages": "2"},
+        )
+        self.assertEqual(resp2.status_code, 200)
+        self.assertEqual(ExternalProduct.objects.filter(tenant=tenant, platform="akinon").count(), 2)

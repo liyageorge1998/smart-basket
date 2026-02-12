@@ -21,4 +21,5 @@ urlpatterns = [
     path('admin/', admin.site.urls),
     path('api/', include('products.urls')),
     path('smart-basket/', include('products.smart_basket_urls')),
+    path('v1/', include('products.saas_urls')),
 ]

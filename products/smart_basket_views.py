@@ -5,6 +5,7 @@ from urllib.parse import quote
 from datetime import datetime, timedelta
 from typing import Optional, Tuple
 
+import requests
 from django.db.models import Count, F
 from django.db.models.functions import TruncDay, TruncMonth, TruncWeek, TruncYear
 from django.contrib.auth import authenticate, get_user_model, login, logout
@@ -12,7 +13,14 @@ from django.http import HttpResponse, JsonResponse
 from django.shortcuts import redirect, render
 from django.utils import timezone
 
-from .models import PromptSuggestion, PromptSuggestionItem
+from .models import (
+    ExternalProduct,
+    MerchantProfile,
+    PromptSuggestion,
+    PromptSuggestionItem,
+    Tenant,
+    TenantIntegration,
+)
 
 
 def _require_auth(request):
@@ -24,6 +32,16 @@ def _require_auth(request):
 def _login_redirect(request):
     next_path = quote(getattr(request, "get_full_path", lambda: request.path)())
     return redirect(f"/smart-basket/login/?next={next_path}")
+
+
+def _get_tenant_for_request(request) -> Tenant:
+    prof = getattr(request.user, "merchant_profile", None)
+    if prof is not None:
+        return prof.tenant
+
+    tenant = Tenant.objects.create(name=f"{request.user.username}")
+    MerchantProfile.objects.create(user=request.user, tenant=tenant)
+    return tenant
 
 
 def _scoped_suggestions_qs(request):
@@ -109,6 +127,8 @@ def smart_basket_register(request):
             return render(request, "smart_basket/register.html", {"error": "Username already exists"})
 
         user = User.objects.create_user(username=username, password=password1)
+        tenant = Tenant.objects.create(name=username)
+        MerchantProfile.objects.create(user=user, tenant=tenant)
         login(request, user)
         next_url = request.GET.get("next") or "/smart-basket/dashboard/"
         return redirect(next_url)
@@ -137,6 +157,234 @@ def smart_basket_report(request):
     if not _require_auth(request):
         return _login_redirect(request)
     return render(request, "smart_basket/report.html")
+
+
+def smart_basket_integrations(request):
+    if not _require_auth(request):
+        return _login_redirect(request)
+
+    tenant = _get_tenant_for_request(request)
+
+    platform = (request.GET.get("platform") or request.POST.get("platform") or "akinon").strip().lower()
+    if platform not in {"akinon", "shopify"}:
+        platform = "akinon"
+
+    defaults = {
+        "api_base_url": "",
+        "auth_header_name": "Authorization",
+        "auth_scheme": "Token",
+    }
+    if platform == "shopify":
+        defaults = {
+            "api_base_url": "",
+            "auth_header_name": "X-Shopify-Access-Token",
+            "auth_scheme": "",
+        }
+
+    integration, _ = TenantIntegration.objects.get_or_create(
+        tenant=tenant,
+        platform=platform,
+        defaults=defaults,
+    )
+
+    msg = ""
+    err = ""
+    imported = 0
+    upserted = 0
+
+    if request.method == "POST":
+        action = (request.POST.get("action") or "").strip().lower()
+
+        api_base_url = (request.POST.get("api_base_url") or "").strip()
+        auth_header_name = (request.POST.get("auth_header_name") or integration.auth_header_name or "Authorization").strip()
+        auth_scheme = (request.POST.get("auth_scheme") or integration.auth_scheme or "Token").strip()
+        token = request.POST.get("token") or ""
+
+        if platform == "shopify":
+            auth_header_name = "X-Shopify-Access-Token"
+            auth_scheme = ""
+
+        if api_base_url:
+            integration.api_base_url = api_base_url
+        integration.auth_header_name = auth_header_name
+        integration.auth_scheme = auth_scheme
+        if token.strip():
+            integration.set_token(token.strip())
+        integration.save()
+
+        if action == "save":
+            msg = "Saved integration settings."
+
+        if action == "import":
+            if platform == "akinon":
+                if not integration.api_base_url:
+                    err = "Akinon products API URL is required."
+                elif not integration.get_token():
+                    err = "Token is required."
+                else:
+                    limit_s = request.POST.get("limit", "50")
+                    max_pages_s = request.POST.get("max_pages", "5")
+                    try:
+                        limit = max(1, min(200, int(limit_s)))
+                    except Exception:
+                        limit = 50
+                    try:
+                        max_pages = max(1, min(100, int(max_pages_s)))
+                    except Exception:
+                        max_pages = 5
+
+                    raw_token = integration.get_token()
+                    header_val = raw_token
+                    if integration.auth_scheme:
+                        header_val = f"{integration.auth_scheme} {raw_token}".strip()
+
+                    headers = {integration.auth_header_name: header_val}
+
+                    for page in range(1, max_pages + 1):
+                        resp = requests.get(
+                            integration.api_base_url,
+                            headers=headers,
+                            params={"limit": limit, "page": page},
+                            timeout=30,
+                        )
+                        if resp.status_code != 200:
+                            err = f"Import failed (HTTP {resp.status_code})."
+                            break
+
+                        data = resp.json() if resp.content else {}
+                        results = data.get("results") or []
+                        if not isinstance(results, list) or not results:
+                            break
+
+                        for p in results:
+                            if not isinstance(p, dict):
+                                continue
+                            if p.get("is_active") is False:
+                                continue
+
+                            external_product_id = str(p.get("id") or "").strip()
+                            name = str(p.get("name") or "").strip()
+                            sku = str(p.get("sku") or p.get("base_code") or "").strip()
+                            if not external_product_id or not name:
+                                continue
+
+                            ExternalProduct.objects.update_or_create(
+                                tenant=tenant,
+                                platform="akinon",
+                                external_product_id=external_product_id,
+                                external_variant_id="",
+                                defaults={
+                                    "name": name,
+                                    "sku": sku,
+                                    "price": None,
+                                    "currency": "",
+                                    "payload": p,
+                                },
+                            )
+                            upserted += 1
+
+                        imported += len(results)
+                        if len(results) < limit:
+                            break
+
+                    if not err:
+                        integration.last_imported_at = timezone.now()
+                        integration.save(update_fields=["last_imported_at", "updated_at"])
+                        msg = f"Imported {imported} products. Upserted {upserted}."
+            else:
+                if not integration.api_base_url:
+                    err = "Shopify API base URL is required."
+                elif not integration.get_token():
+                    err = "Shopify access token is required."
+                else:
+                    limit_s = request.POST.get("limit", "50")
+                    max_pages_s = request.POST.get("max_pages", "5")
+                    try:
+                        limit = max(1, min(250, int(limit_s)))
+                    except Exception:
+                        limit = 50
+                    try:
+                        max_pages = max(1, min(100, int(max_pages_s)))
+                    except Exception:
+                        max_pages = 5
+
+                    base = integration.api_base_url.rstrip("/")
+                    url = f"{base}/products.json"
+                    headers = {"X-Shopify-Access-Token": integration.get_token()}
+                    next_url = None
+
+                    for _ in range(max_pages):
+                        if next_url:
+                            resp = requests.get(next_url, headers=headers, timeout=30)
+                        else:
+                            resp = requests.get(url, headers=headers, params={"limit": limit}, timeout=30)
+
+                        if resp.status_code != 200:
+                            err = f"Import failed (HTTP {resp.status_code})."
+                            break
+
+                        data = resp.json() if resp.content else {}
+                        products = data.get("products") or []
+                        if not isinstance(products, list) or not products:
+                            break
+
+                        for p in products:
+                            if not isinstance(p, dict):
+                                continue
+                            external_product_id = str(p.get("id") or "").strip()
+                            name = str(p.get("title") or "").strip()
+                            sku = ""
+                            variants = p.get("variants") or []
+                            if isinstance(variants, list) and variants:
+                                v0 = variants[0] if isinstance(variants[0], dict) else {}
+                                sku = str(v0.get("sku") or "").strip()
+                            if not external_product_id or not name:
+                                continue
+
+                            ExternalProduct.objects.update_or_create(
+                                tenant=tenant,
+                                platform="shopify",
+                                external_product_id=external_product_id,
+                                external_variant_id="",
+                                defaults={
+                                    "name": name,
+                                    "sku": sku,
+                                    "price": None,
+                                    "currency": "",
+                                    "payload": p,
+                                },
+                            )
+                            upserted += 1
+
+                        imported += len(products)
+
+                        link = resp.headers.get("Link") or resp.headers.get("link") or ""
+                        if "rel=\"next\"" not in link:
+                            next_url = None
+                            break
+                        next_part = None
+                        for part in link.split(","):
+                            if "rel=\"next\"" in part:
+                                next_part = part
+                                break
+                        if not next_part:
+                            next_url = None
+                            break
+                        next_url = next_part.split(";")[0].strip().strip("<>")
+
+                    if not err:
+                        integration.last_imported_at = timezone.now()
+                        integration.save(update_fields=["last_imported_at", "updated_at"])
+                        msg = f"Imported {imported} products. Upserted {upserted}."
+
+    ctx = {
+        "integration": integration,
+        "active_platform": platform,
+        "message": msg,
+        "error": err,
+        "tenant": tenant,
+    }
+    return render(request, "smart_basket/integrations.html", ctx)
 
 
 def smart_basket_overview_api(request):

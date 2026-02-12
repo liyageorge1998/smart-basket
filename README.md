@@ -217,6 +217,11 @@ Auth URLs:
 - `http://127.0.0.1:8000/smart-basket/register/`
 - `http://127.0.0.1:8000/smart-basket/logout/`
 
+## Integrations
+
+- **Akinon**: `docs/integrations/akinon.md`
+- **Shopify**: `docs/integrations/shopify.md`
+
 Access control:
 
 - Requires a logged-in user.
@@ -280,4 +285,163 @@ CSV downloads:
 - `GET /smart-basket/report/download/top-prompts/`
 - `GET /smart-basket/report/download/top-items/?by=product`
 - `GET /smart-basket/report/download/top-items/?by=item`
+
+## Multi-client SaaS integration (Option 1: cart intent)
+
+Goal:
+
+- Run Smart Basket as a standalone 3rd-party SaaS used by multiple merchants/clients.
+- Integrate into platforms like Shopify, WooCommerce, Magento, BigCommerce.
+- Smart Basket returns a **cart intent** (matched product identifiers + quantities). The merchant platform is responsible for actually adding items to cart using its own customer session/auth.
+
+### Tenant authentication (API key)
+
+- Each merchant/client is a `tenant`.
+- Each tenant gets an API key.
+- Platform plugins/apps call Smart Basket with:
+
+```http
+Authorization: Bearer <TENANT_API_KEY>
+```
+
+Recommendation:
+
+- Store API keys hashed (similar to passwords).
+- Support key rotation.
+- Do not expose the tenant API key to browser JavaScript. The platform plugin/app backend should call Smart Basket.
+
+SaaS quickstart (local):
+
+1) Run migrations
+
+```bash
+python manage.py migrate
+```
+
+2) Create a tenant + API key (prints the raw key once)
+
+```bash
+python manage.py create_tenant_apikey --tenant-name "Demo Store" --key-name "default"
+```
+
+3) Use the printed `api_key` as `TENANT_API_KEY` in calls to `/v1/*`.
+
+### Dashboard: Integrations (Akinon import)
+
+The dashboard now includes an **Integrations** page for merchant-scoped platform configuration:
+
+- URL: `/smart-basket/integrations/`
+- Current supported importer: **Akinon Commerce Cloud** (product catalog)
+
+You can configure:
+
+- `Products API URL` (example: `https://<host>/api/i1/products/`)
+- `Auth header name` (default `Authorization`)
+- `Auth scheme` (default `Token` or `Bearer` depending on your API)
+- `Token` (stored encrypted at rest when `cryptography` is installed; otherwise stored as plaintext as a development fallback)
+
+Then click **Import products**.
+
+Import behavior:
+
+- Uses pagination parameters `?limit=<N>&page=<P>`.
+- Upserts into `ExternalProduct` scoped to the merchant's `Tenant` with `platform="akinon"`.
+- Uses Akinon fields:
+  - `external_product_id` = `id`
+  - `name` = `name`
+  - `sku` = `sku` (fallback `base_code`)
+  - Full product JSON is stored into `payload`.
+
+### Catalog strategy (sync into Smart Basket DB)
+
+Default approach:
+
+- Sync merchant catalog into Smart Basket (DB/index) for fast fuzzy matching.
+- Smart Basket stores a lightweight searchable index per tenant (example fields):
+  - `external_product_id`
+  - `external_variant_id` (Shopify/BigCommerce)
+  - `name/title`, `sku`, `barcode`, `brand`, `category`, `tags`
+
+Sync patterns:
+
+- Full sync on installation/onboarding.
+- Incremental sync via webhooks when supported.
+- Periodic resync as a safety net.
+
+### Cart intent flow (recommended)
+
+1) Platform plugin/app backend calls Smart Basket to interpret the prompt.
+2) Smart Basket returns `intent_id` + `lines[]` containing product identifiers and quantities.
+3) Platform plugin/app uses platform-native APIs (and customer session) to add to cart.
+4) Platform plugin/app notifies Smart Basket that the intent was successfully applied (for conversion analytics).
+
+### Suggested SaaS endpoints (high level)
+
+These are the SaaS endpoints under `/v1/`:
+
+- `POST /v1/prompt-to-intent/`
+  - Request: `{ "prompt": "...", "location": "...", "event_type": "..." }`
+  - Response: `{ "intent_id": "...", "lines": [ ... ] }`
+
+- `POST /v1/events/intent-confirmed/`
+  - Request: `{ "intent_id": "..." }`
+  - Effect: marks the intent/prompt as confirmed (drives conversion rate)
+
+- Catalog sync endpoints (optional, depending on connector design)
+  - `POST /v1/catalog/upsert/` (batch upsert products/variants)
+  - `POST /v1/catalog/delete/` (remove by external id)
+
+Example: catalog upsert
+
+```bash
+curl -X POST http://localhost:8000/v1/catalog/upsert/ \
+  -H 'Content-Type: application/json' \
+  -H 'Authorization: Bearer <TENANT_API_KEY>' \
+  -d '{
+    "platform": "shopify",
+    "items": [
+      {
+        "external_product_id": "p1",
+        "external_variant_id": "v1",
+        "name": "Banana",
+        "sku": "SKU1",
+        "price": "10.00",
+        "currency": "INR",
+        "payload": {"handle": "banana"}
+      }
+    ]
+  }'
+```
+
+Example: prompt to intent
+
+```bash
+curl -X POST http://localhost:8000/v1/prompt-to-intent/ \
+  -H 'Content-Type: application/json' \
+  -H 'Authorization: Bearer <TENANT_API_KEY>' \
+  -d '{"platform":"shopify","prompt":"Add 2 kg banana"}'
+```
+
+Example: intent confirmed
+
+```bash
+curl -X POST http://localhost:8000/v1/events/intent-confirmed/ \
+  -H 'Content-Type: application/json' \
+  -H 'Authorization: Bearer <TENANT_API_KEY>' \
+  -d '{"intent_id":"<intent_id>"}'
+```
+
+### Conversion rate in SaaS mode
+
+- `total_prompts`: count of tenant prompt runs/intents created.
+- `confirmed_prompts`: count where the platform reported a successful add-to-cart (intent confirmed).
+- `conversion_rate`: `(confirmed_prompts / total_prompts) * 100`.
+
+### Platform connector responsibilities
+
+- **Shopify**: App + OAuth + catalog sync + storefront/admin UI + add-to-cart using Shopify cart APIs.
+- **WooCommerce**: WP plugin + credentials + catalog sync + add-to-cart using Woo cart.
+- **Magento**: Module + token management + catalog sync + add-to-cart using Magento cart APIs.
+- **BigCommerce**: App + OAuth + catalog sync + add-to-cart using BigCommerce cart APIs.
+- **Akeneo**: catalog source (PIM) used for sync/indexing; cart still happens in commerce platform.
 
